@@ -6,182 +6,100 @@ use App\Models\KasIuran;
 use App\Models\KasIuranBulan;
 use App\Models\KasPengeluaran;
 use App\Models\KasWarga;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 // Menu Kas Warga (khusus pengurus RT). Isinya mengikuti sheet "Laporan Keuangan RT":
-// Rekap, Input Iuran, Pelaporan Iuran, Pengeluaran, Data Warga.
+// Rekap, Input Iuran, Pelaporan Iuran, Pengeluaran, Data Warga (rumah), Petunjuk.
 // Ceklis Pelaporan Iuran hanya berasal dari pembayaran yang dicatat di Input Iuran.
 class KasController extends Controller
 {
-    private const BULAN = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    public const BULAN = [1 => 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
-    // GET /api/kas?tahun=2026 - semua data yang dibutuhkan tampilan untuk satu tahun laporan.
-    public function index(Request $request): JsonResponse
+    public const NAMA_BULAN = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+    // Tab (alamat) => judul.
+    public const TAB = [
+        'rekap' => 'Rekap',
+        'input-iuran' => 'Input Iuran',
+        'pelaporan-iuran' => 'Pelaporan Iuran',
+        'pengeluaran' => 'Pengeluaran',
+        'data-rumah' => 'Data Warga',
+        'petunjuk' => 'Petunjuk',
+    ];
+
+    // GET /kas-warga/{tab?}?tahun=2026&bulan=&kategori=&tambah=1&ubah={id}
+    public function index(Request $request, string $tab = 'rekap'): View
     {
-        $this->rtSaja($request);
         $tahun = $this->tahun($request->query('tahun'));
+        $bulan = (int) $request->query('bulan');
+        $bulan = $bulan >= 1 && $bulan <= 12 ? $bulan : 0;
+        $kategori = in_array($request->query('kategori'), KasPengeluaran::KATEGORI, true) ? $request->query('kategori') : '';
 
-        $warga = KasWarga::orderBy('no_rumah')->orderBy('id')->get();
+        $data = $this->ringkasan($tahun) + compact('tab', 'tahun', 'bulan', 'kategori');
+        $data['tahunList'] = $this->daftarTahun();
+        $data['warga'] = KasWarga::orderBy('no_rumah')->orderBy('id')->get();
 
-        $iuran = KasIuran::with(['warga', 'bulan'])
-            ->whereYear('tanggal', $tahun)
-            ->orderByDesc('tanggal')->orderByDesc('id')
-            ->get()
-            ->map(fn (KasIuran $i) => [
-                'id' => $i->id,
-                'tanggal' => $i->tanggal->toDateString(),
-                'warga_id' => $i->kas_warga_id,
-                'no_rumah' => $i->warga?->no_rumah,
-                'nama' => $i->warga?->nama,
-                'uraian' => $i->uraian,
-                'bulan' => $i->bulan->map(fn ($b) => [$b->tahun, $b->bulan])->all(),
-                'total' => $i->total,
-                'metode' => $i->metode,
-                'catatan' => $i->catatan,
-            ]);
-
-        // Ceklis dari Input Iuran: { warga_id: { bulan: nominal } } untuk tahun laporan.
-        $bayar = [];
-        foreach (KasIuranBulan::where('tahun', $tahun)->get(['kas_warga_id', 'bulan', 'nominal']) as $b) {
-            $bayar[$b->kas_warga_id][$b->bulan] = ($bayar[$b->kas_warga_id][$b->bulan] ?? 0) + $b->nominal;
+        if ($tab === 'input-iuran') {
+            $data['iuran'] = KasIuran::with(['warga', 'bulan'])->whereYear('tanggal', $tahun)
+                ->when($bulan, fn ($q) => $q->whereMonth('tanggal', $bulan))
+                ->orderByDesc('tanggal')->orderByDesc('id')->get();
+        }
+        if ($tab === 'input-iuran' || $tab === 'pelaporan-iuran') {
+            $data['bayar'] = $this->bayar($tahun);
+        }
+        if ($tab === 'pengeluaran') {
+            $data['pengeluaran'] = KasPengeluaran::whereYear('tanggal', $tahun)
+                ->when($bulan, fn ($q) => $q->whereMonth('tanggal', $bulan))
+                ->when($kategori, fn ($q) => $q->where('kategori', $kategori))
+                ->orderByDesc('tanggal')->orderByDesc('id')->get();
         }
 
-        $pengeluaran = KasPengeluaran::whereYear('tanggal', $tahun)
-            ->orderByDesc('tanggal')->orderByDesc('id')
-            ->get()
-            ->map(fn (KasPengeluaran $p) => [
-                'id' => $p->id,
-                'tanggal' => $p->tanggal->toDateString(),
-                'kategori' => $p->kategori,
-                'peruntukan' => $p->peruntukan,
-                'uraian' => $p->uraian,
-                'nominal' => $p->nominal,
-                'dibayar_kepada' => $p->dibayar_kepada,
-            ]);
-
-        // Rekap per bulan berdasarkan tanggal transaksi.
-        $masuk = KasIuran::whereYear('tanggal', $tahun)
-            ->selectRaw('MONTH(tanggal) b, SUM(total) n')->groupBy('b')->pluck('n', 'b');
-        $keluar = KasPengeluaran::whereYear('tanggal', $tahun)
-            ->selectRaw('MONTH(tanggal) b, SUM(nominal) n')->groupBy('b')->pluck('n', 'b');
-        $rekap = [];
-        for ($m = 1; $m <= 12; $m++) {
-            $rekap[] = ['bulan' => $m, 'masuk' => (int) ($masuk[$m] ?? 0), 'keluar' => (int) ($keluar[$m] ?? 0)];
+        // Panel form di atas tabel: ?tambah=1 untuk data baru, ?ubah={id} untuk mengubah.
+        $data['form'] = null;
+        $ubah = (int) $request->query('ubah');
+        $baru = $request->boolean('tambah') || session()->hasOldInput('_form');
+        if ($tab === 'input-iuran' && $baru) {
+            $data['form'] = new KasIuran(['tanggal' => now()->toDateString(), 'metode' => 'Tunai']);
+        } elseif ($tab === 'pengeluaran' && ($ubah || $baru)) {
+            $data['form'] = $ubah ? KasPengeluaran::find($ubah) : new KasPengeluaran(['tanggal' => now()->toDateString()]);
+        } elseif ($tab === 'data-rumah' && ($ubah || $baru)) {
+            $data['form'] = $ubah ? KasWarga::find($ubah) : new KasWarga(['nominal_iuran' => 30000, 'keterangan' => 'Ada']);
         }
-        $awalTahun = Carbon::create($tahun, 1, 1)->toDateString();
-        $saldoAwal = (int) KasIuran::where('tanggal', '<', $awalTahun)->sum('total')
-            - (int) KasPengeluaran::where('tanggal', '<', $awalTahun)->sum('nominal');
 
-        return $this->ok([
-            'tahun' => $tahun,
-            'tahun_list' => $this->daftarTahun(),
-            'saldo_awal' => $saldoAwal,
-            'saldo_total' => (int) KasIuran::sum('total') - (int) KasPengeluaran::sum('nominal'),
-            'rekap' => $rekap,
-            'warga' => $warga->map(fn (KasWarga $w) => [
-                'id' => $w->id,
-                'no_rumah' => $w->no_rumah,
-                'nama' => $w->nama,
-                'nominal' => $w->nominal_iuran,
-                'keterangan' => $w->keterangan,
-            ]),
-            'iuran' => $iuran,
-            'bayar' => (object) $bayar,
-            'pengeluaran' => $pengeluaran,
-            'kategori' => KasPengeluaran::KATEGORI,
-            'keterangan' => KasWarga::KETERANGAN,
-            'metode' => KasIuran::METODE,
-        ]);
+        return view('kas.index', $data);
     }
 
-    // POST /api/kas/warga - tambah (tanpa id) atau ubah (dengan id) data rumah.
-    public function simpanWarga(Request $request): JsonResponse
+    // POST /kas-warga/iuran - catat pembayaran.
+    //   Per rumah : kas_warga_id + bulan[] ("2026-11", ...). Total kosong = jumlah bulan x nominal iuran.
+    //   Gabungan  : jenis=gabungan + uraian (contoh "Iuran Warga Agus-Okt"), tidak memberi ceklis.
+    public function simpanIuran(Request $request): RedirectResponse
     {
-        $this->rtSaja($request);
-        $noRumah = $this->teks($request->input('no_rumah'), 40);
-        $nama = $this->teks($request->input('nama'), 100);
-        $nominal = $this->angka($request->input('nominal'));
-        $ket = $this->teks($request->input('keterangan'), 40);
-
-        if ($noRumah === '') {
-            $this->fail('Blok / No. Rumah wajib diisi.');
-        }
-        if ($nominal < 0 || $nominal > 10000000) {
-            $this->fail('Nominal iuran tidak valid.');
-        }
-
-        $warga = $request->filled('id') ? KasWarga::find((int) $request->input('id')) : new KasWarga;
-        if (! $warga) {
-            $this->fail('Data rumah tidak ditemukan.', 404);
-        }
-        $dobel = KasWarga::where('no_rumah', $noRumah)->where('nama', $nama ?: null)
-            ->when($warga->exists, fn ($q) => $q->whereKeyNot($warga->id))->exists();
-        if ($dobel) {
-            $this->fail('Rumah dan nama tersebut sudah ada di Data Warga.');
-        }
-
-        $warga->fill([
-            'no_rumah' => $noRumah,
-            'nama' => $nama ?: null,
-            'nominal_iuran' => $nominal,
-            'keterangan' => $ket ?: null,
-        ])->save();
-
-        return $this->ok(['id' => $warga->id]);
-    }
-
-    // POST /api/kas/warga/hapus
-    public function hapusWarga(Request $request): JsonResponse
-    {
-        $this->rtSaja($request);
-        $warga = KasWarga::find((int) $request->input('id'));
-        if (! $warga) {
-            $this->fail('Data rumah tidak ditemukan.', 404);
-        }
-        if ($warga->iuran()->exists() || KasIuranBulan::where('kas_warga_id', $warga->id)->exists()) {
-            $this->fail('Rumah ini sudah punya riwayat pembayaran. Hapus dulu pembayarannya di Input Iuran.');
-        }
-        $warga->delete();
-
-        return $this->ok();
-    }
-
-    // POST /api/kas/iuran - catat pembayaran.
-    //   Per rumah   : warga_id + bulan [[tahun, bulan], ...]
-    //   Gabungan    : tanpa warga_id, isi uraian (contoh "Iuran Warga Agus-Okt")
-    public function simpanIuran(Request $request): JsonResponse
-    {
-        $user = $this->rtSaja($request);
         $tanggal = $this->tanggal($request->input('tanggal'));
-        $total = $this->angka($request->input('total'));
         $metode = in_array($request->input('metode'), KasIuran::METODE, true) ? $request->input('metode') : 'Tunai';
         $catatan = $this->teks($request->input('catatan'), 255);
         $uraian = $this->teks($request->input('uraian'), 150);
-
-        if ($total < 1 || $total > 1000000000) {
-            $this->fail('Total bayar harus lebih dari 0.');
-        }
+        $gabungan = $request->input('jenis') === 'gabungan';
 
         $warga = null;
         $bulan = [];
-        if ($request->filled('warga_id')) {
-            $warga = KasWarga::find((int) $request->input('warga_id'));
+        if (! $gabungan) {
+            $warga = KasWarga::find((int) $request->input('kas_warga_id'));
             if (! $warga) {
-                $this->fail('Rumah tidak ditemukan di Data Warga.');
+                $this->fail('Pilih rumah terlebih dahulu.');
             }
             foreach ((array) $request->input('bulan', []) as $b) {
-                $t = (int) ($b[0] ?? 0);
-                $m = (int) ($b[1] ?? 0);
-                if ($t < 2000 || $t > 2100 || $m < 1 || $m > 12) {
+                if (! preg_match('/^(\d{4})-(\d{1,2})$/', (string) $b, $m) || $m[1] < 2000 || $m[1] > 2100 || $m[2] < 1 || $m[2] > 12) {
                     $this->fail('Bulan pembayaran tidak valid.');
                 }
-                $bulan[$t * 100 + $m] = [$t, $m];
+                $bulan[$m[1] * 100 + $m[2]] = [(int) $m[1], (int) $m[2]];
             }
             if (! $bulan) {
-                $this->fail('Pilih minimal satu bulan yang dibayar.');
+                $this->fail('Centang minimal satu bulan yang dibayar.');
             }
             if (count($bulan) > 36) {
                 $this->fail('Maksimal 36 bulan dalam satu pembayaran.');
@@ -196,10 +114,16 @@ class KasController extends Controller
                 $this->fail('Iuran ' . self::BULAN[$sudah->bulan] . ' ' . $sudah->tahun . ' untuk rumah ini sudah tercatat.');
             }
         } elseif ($uraian === '') {
-            $this->fail('Pilih rumah, atau isi uraian untuk setoran gabungan.');
+            $this->fail('Uraian setoran wajib diisi.');
         }
 
-        $iuran = DB::transaction(function () use ($tanggal, $warga, $uraian, $total, $metode, $catatan, $user, $bulan) {
+        $total = $request->filled('total') ? $this->angka($request->input('total'))
+            : ($warga ? $warga->nominal_iuran * count($bulan) : -1);
+        if ($total < 1 || $total > 1000000000) {
+            $this->fail('Total bayar harus lebih dari 0.');
+        }
+
+        DB::transaction(function () use ($tanggal, $warga, $uraian, $total, $metode, $catatan, $request, $bulan) {
             $iuran = KasIuran::create([
                 'tanggal' => $tanggal,
                 'kas_warga_id' => $warga?->id,
@@ -207,7 +131,7 @@ class KasController extends Controller
                 'total' => $total,
                 'metode' => $metode,
                 'catatan' => $catatan ?: null,
-                'dicatat_oleh' => $user->id,
+                'dicatat_oleh' => $request->user()->id,
             ]);
             foreach ($bulan as [$t, $m]) {
                 KasIuranBulan::create([
@@ -218,49 +142,36 @@ class KasController extends Controller
                     'nominal' => $warga->nominal_iuran,
                 ]);
             }
-
-            return $iuran;
         });
 
-        return $this->ok(['id' => $iuran->id]);
+        return redirect()->route('kas.index', ['tab' => 'input-iuran', 'tahun' => substr($tanggal, 0, 4)])
+            ->with('ok', 'Pembayaran iuran disimpan.');
     }
 
-    // POST /api/kas/iuran/hapus - ceklis bulan yang terkait ikut terhapus.
-    public function hapusIuran(Request $request): JsonResponse
+    // DELETE /kas-warga/iuran/{id} - ceklis bulan yang terkait ikut terhapus.
+    public function hapusIuran(Request $request, int $iuran): RedirectResponse
     {
-        $this->rtSaja($request);
-        $iuran = KasIuran::find((int) $request->input('id'));
-        if (! $iuran) {
-            $this->fail('Data pembayaran tidak ditemukan.', 404);
-        }
-        $iuran->delete();
+        $i = KasIuran::find($iuran);
+        if (! $i) $this->fail('Data pembayaran tidak ditemukan.', 404);
+        $i->delete();
 
-        return $this->ok();
+        return redirect()->back()->with('ok', 'Pembayaran dihapus.');
     }
 
-    // POST /api/kas/pengeluaran - tambah (tanpa id) atau ubah (dengan id).
-    public function simpanPengeluaran(Request $request): JsonResponse
+    // POST /kas-warga/pengeluaran (tambah) atau PUT /kas-warga/pengeluaran/{id} (ubah).
+    public function simpanPengeluaran(Request $request, ?int $pengeluaran = null): RedirectResponse
     {
-        $user = $this->rtSaja($request);
         $tanggal = $this->tanggal($request->input('tanggal'));
         $kategori = $request->input('kategori');
         $uraian = $this->teks($request->input('uraian'), 200);
         $nominal = $this->angka($request->input('nominal'));
 
-        if (! in_array($kategori, KasPengeluaran::KATEGORI, true)) {
-            $this->fail('Pilih kategori pengeluaran.');
-        }
-        if ($uraian === '') {
-            $this->fail('Uraian pengeluaran wajib diisi.');
-        }
-        if ($nominal < 1 || $nominal > 1000000000) {
-            $this->fail('Nominal harus lebih dari 0.');
-        }
+        if (! in_array($kategori, KasPengeluaran::KATEGORI, true)) $this->fail('Pilih kategori pengeluaran.');
+        if ($uraian === '') $this->fail('Uraian pengeluaran wajib diisi.');
+        if ($nominal < 1 || $nominal > 1000000000) $this->fail('Nominal harus lebih dari 0.');
 
-        $p = $request->filled('id') ? KasPengeluaran::find((int) $request->input('id')) : new KasPengeluaran;
-        if (! $p) {
-            $this->fail('Data pengeluaran tidak ditemukan.', 404);
-        }
+        $p = $pengeluaran ? KasPengeluaran::find($pengeluaran) : new KasPengeluaran;
+        if (! $p) $this->fail('Data pengeluaran tidak ditemukan.', 404);
         $p->fill([
             'tanggal' => $tanggal,
             'kategori' => $kategori,
@@ -270,34 +181,175 @@ class KasController extends Controller
             'dibayar_kepada' => $this->teks($request->input('dibayar_kepada'), 100) ?: null,
         ]);
         if (! $p->exists) {
-            $p->dicatat_oleh = $user->id;
+            $p->dicatat_oleh = $request->user()->id;
         }
         $p->save();
 
-        return $this->ok(['id' => $p->id]);
+        return redirect()->route('kas.index', ['tab' => 'pengeluaran', 'tahun' => substr($tanggal, 0, 4)])
+            ->with('ok', $pengeluaran ? 'Pengeluaran diperbarui.' : 'Pengeluaran disimpan.');
     }
 
-    // POST /api/kas/pengeluaran/hapus
-    public function hapusPengeluaran(Request $request): JsonResponse
+    // DELETE /kas-warga/pengeluaran/{id}
+    public function hapusPengeluaran(int $pengeluaran): RedirectResponse
     {
-        $this->rtSaja($request);
-        $p = KasPengeluaran::find((int) $request->input('id'));
-        if (! $p) {
-            $this->fail('Data pengeluaran tidak ditemukan.', 404);
-        }
+        $p = KasPengeluaran::find($pengeluaran);
+        if (! $p) $this->fail('Data pengeluaran tidak ditemukan.', 404);
         $p->delete();
 
-        return $this->ok();
+        return redirect()->back()->with('ok', 'Pengeluaran dihapus.');
     }
 
-    private function rtSaja(Request $request)
+    // POST /kas-warga/rumah (tambah) atau PUT /kas-warga/rumah/{id} (ubah).
+    public function simpanWarga(Request $request, ?int $rumah = null): RedirectResponse
     {
-        $user = $request->user();
-        if (! $user->isRt()) {
-            $this->fail('Menu kas hanya untuk pengurus RT.', 403);
+        $noRumah = $this->teks($request->input('no_rumah'), 40);
+        $nama = $this->teks($request->input('nama'), 100);
+        $nominal = $this->angka($request->input('nominal_iuran'));
+        $ket = $this->teks($request->input('keterangan'), 40);
+
+        if ($noRumah === '') $this->fail('Blok / No. Rumah wajib diisi.');
+        if ($nominal < 0 || $nominal > 10000000) $this->fail('Nominal iuran tidak valid.');
+
+        $warga = $rumah ? KasWarga::find($rumah) : new KasWarga;
+        if (! $warga) $this->fail('Data rumah tidak ditemukan.', 404);
+        $dobel = KasWarga::where('no_rumah', $noRumah)->where('nama', $nama ?: null)
+            ->when($warga->exists, fn ($q) => $q->whereKeyNot($warga->id))->exists();
+        if ($dobel) $this->fail('Rumah dan nama tersebut sudah ada di Data Warga.');
+
+        $warga->fill([
+            'no_rumah' => $noRumah,
+            'nama' => $nama ?: null,
+            'nominal_iuran' => $nominal,
+            'keterangan' => $ket ?: null,
+        ])->save();
+
+        return redirect()->route('kas.index', ['tab' => 'data-rumah'])->with('ok', $rumah ? 'Data rumah diperbarui.' : 'Rumah ditambahkan.');
+    }
+
+    // DELETE /kas-warga/rumah/{id}
+    public function hapusWarga(int $rumah): RedirectResponse
+    {
+        $warga = KasWarga::find($rumah);
+        if (! $warga) $this->fail('Data rumah tidak ditemukan.', 404);
+        if ($warga->iuran()->exists() || KasIuranBulan::where('kas_warga_id', $warga->id)->exists()) {
+            $this->fail('Rumah ini sudah punya riwayat pembayaran. Hapus dulu pembayarannya di Input Iuran.');
+        }
+        $warga->delete();
+
+        return redirect()->back()->with('ok', 'Rumah dihapus.');
+    }
+
+    // GET /kas-warga/{tab}/csv?tahun= - unduh isi tab sebagai CSV (bisa dibuka di Excel).
+    public function csv(Request $request, string $tab): StreamedResponse
+    {
+        $tahun = $this->tahun($request->query('tahun'));
+        $rows = match ($tab) {
+            'rekap' => $this->csvRekap($tahun),
+            'input-iuran' => array_merge([['Tanggal Bayar', 'Blok / No. Rumah', 'Nama Warga', 'Bulan Dibayar', 'Total Bayar', 'Metode', 'Catatan']],
+                KasIuran::with(['warga', 'bulan'])->whereYear('tanggal', $tahun)->orderBy('tanggal')->get()->map(fn (KasIuran $i) => [
+                    $i->tanggal->toDateString(), $i->warga?->no_rumah ?? '', $i->warga?->nama ?? $i->uraian ?? '',
+                    self::rentangBulan($i->bulan), $i->total, $i->metode, $i->catatan ?? '',
+                ])->all()),
+            'pelaporan-iuran' => $this->csvPelaporan($tahun),
+            'pengeluaran' => array_merge([['Tanggal', 'Kategori', 'Peruntukan', 'Uraian Pengeluaran', 'Nominal', 'Dibayarkan Kepada']],
+                KasPengeluaran::whereYear('tanggal', $tahun)->orderBy('tanggal')->get()->map(fn (KasPengeluaran $p) => [
+                    $p->tanggal->toDateString(), $p->kategori, $p->peruntukan ?? '', $p->uraian, $p->nominal, $p->dibayar_kepada ?? '',
+                ])->all()),
+            default => array_merge([['No', 'Blok / No. Rumah', 'Nama Warga', 'Nominal Iuran', 'Keterangan']],
+                KasWarga::orderBy('no_rumah')->orderBy('id')->get()->values()->map(fn (KasWarga $w, $i) => [
+                    $i + 1, $w->no_rumah, $w->nama ?? '', $w->nominal_iuran, $w->keterangan ?? '',
+                ])->all()),
+        };
+
+        return response()->streamDownload(function () use ($rows) {
+            $f = fopen('php://output', 'w');
+            fwrite($f, "\xEF\xBB\xBF"); // BOM agar huruf terbaca benar di Excel
+            foreach ($rows as $r) {
+                fputcsv($f, $r);
+            }
+            fclose($f);
+        }, "kas-$tab-$tahun.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    // [[2026,10],[2026,11],[2027,1]] -> "Okt – Nov 2026, Jan 2027"
+    public static function rentangBulan($bulan): string
+    {
+        $k = collect($bulan)->map(fn ($b) => is_array($b) ? $b[0] * 12 + $b[1] - 1 : $b->tahun * 12 + $b->bulan - 1)->sort()->values()->all();
+        $hasil = [];
+        for ($i = 0; $i < count($k); $i++) {
+            $j = $i;
+            while ($j + 1 < count($k) && $k[$j + 1] === $k[$j] + 1) {
+                $j++;
+            }
+            [$ta, $ma] = [intdiv($k[$i], 12), $k[$i] % 12 + 1];
+            [$tb, $mb] = [intdiv($k[$j], 12), $k[$j] % 12 + 1];
+            $hasil[] = $i === $j ? self::BULAN[$ma] . " $ta"
+                : ($ta === $tb ? self::BULAN[$ma] . ' – ' . self::BULAN[$mb] . " $ta" : self::BULAN[$ma] . " $ta – " . self::BULAN[$mb] . " $tb");
+            $i = $j;
         }
 
-        return $user;
+        return implode(', ', $hasil);
+    }
+
+    // Rekap per bulan, saldo awal tahun, saldo total.
+    private function ringkasan(int $tahun): array
+    {
+        $masuk = KasIuran::whereYear('tanggal', $tahun)->selectRaw('MONTH(tanggal) b, SUM(total) n')->groupBy('b')->pluck('n', 'b');
+        $keluar = KasPengeluaran::whereYear('tanggal', $tahun)->selectRaw('MONTH(tanggal) b, SUM(nominal) n')->groupBy('b')->pluck('n', 'b');
+        $awalTahun = Carbon::create($tahun, 1, 1)->toDateString();
+        $saldo = (int) KasIuran::where('tanggal', '<', $awalTahun)->sum('total')
+            - (int) KasPengeluaran::where('tanggal', '<', $awalTahun)->sum('nominal');
+        $saldoAwal = $saldo;
+
+        $rekap = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $in = (int) ($masuk[$m] ?? 0);
+            $out = (int) ($keluar[$m] ?? 0);
+            $saldo += $in - $out;
+            $rekap[$m] = ['masuk' => $in, 'keluar' => $out, 'selisih' => $in - $out, 'saldo' => $saldo];
+        }
+
+        return [
+            'rekap' => $rekap,
+            'saldoAwal' => $saldoAwal,
+            'saldoTotal' => (int) KasIuran::sum('total') - (int) KasPengeluaran::sum('nominal'),
+            'totalMasuk' => array_sum(array_column($rekap, 'masuk')),
+            'totalKeluar' => array_sum(array_column($rekap, 'keluar')),
+        ];
+    }
+
+    // Ceklis dari Input Iuran: [warga_id => [bulan => nominal]] untuk satu tahun.
+    private function bayar(int $tahun): array
+    {
+        $bayar = [];
+        foreach (KasIuranBulan::where('tahun', $tahun)->get(['kas_warga_id', 'bulan', 'nominal']) as $b) {
+            $bayar[$b->kas_warga_id][$b->bulan] = ($bayar[$b->kas_warga_id][$b->bulan] ?? 0) + $b->nominal;
+        }
+
+        return $bayar;
+    }
+
+    private function csvRekap(int $tahun): array
+    {
+        $r = $this->ringkasan($tahun);
+        $rows = [['Bulan', 'Pemasukan Iuran', 'Pengeluaran', 'Selisih Bulanan', 'Saldo Kumulatif']];
+        foreach ($r['rekap'] as $m => $x) {
+            $rows[] = [self::NAMA_BULAN[$m], $x['masuk'], $x['keluar'], $x['selisih'], $x['saldo']];
+        }
+
+        return $rows;
+    }
+
+    private function csvPelaporan(int $tahun): array
+    {
+        $bayar = $this->bayar($tahun);
+        $rows = [array_merge(['No', 'Blok / No. Rumah', 'Nama Warga'], array_values(self::BULAN), ['Total Dibayar'])];
+        foreach (KasWarga::orderBy('no_rumah')->orderBy('id')->get()->values() as $i => $w) {
+            $b = $bayar[$w->id] ?? [];
+            $rows[] = array_merge([$i + 1, $w->no_rumah, $w->nama ?? ''], array_map(fn ($m) => isset($b[$m]) ? '✓' : '', range(1, 12)), [array_sum($b)]);
+        }
+
+        return $rows;
     }
 
     private function tahun($v): int

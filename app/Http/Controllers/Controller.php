@@ -3,21 +3,17 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Exceptions\HttpResponseException;
-use Illuminate\Http\JsonResponse;
 
 abstract class Controller
 {
-    // Respons JSON berhasil: {ok: true, ...}
-    protected function ok(array $data = [], int $code = 200): JsonResponse
+    // Hentikan proses dan tampilkan pesan kesalahan.
+    // 403/404: halaman error. Selain itu: kembali ke form sebelumnya dengan pesan + isian lama tetap terisi.
+    protected function fail(string $pesan, int $code = 422): never
     {
-        return response()->json(['ok' => true] + $data, $code, ['Cache-Control' => 'no-store']);
-    }
+        if (in_array($code, [403, 404], true)) {
+            abort($code, $pesan);
+        }
 
-    // Hentikan permintaan dengan respons {ok: false, error: "..."}
-    protected function fail(string $pesan, int $code = 400): never
-    {
-        throw new HttpResponseException(
-            response()->json(['ok' => false, 'error' => $pesan], $code, ['Cache-Control' => 'no-store'])
-        );
+        throw new HttpResponseException(redirect()->back()->withInput()->withErrors(['pesan' => $pesan]));
     }
 }

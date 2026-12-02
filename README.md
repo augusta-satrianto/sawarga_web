@@ -3,10 +3,12 @@
 Sistem informasi pelayanan warga RT 24 / RW 03 Quanta 2 Kuningan.
 Versi Laravel 12 dari proyek `SaWarga` (PHP native). Berjalan di **PHP 8.2+** dan MySQL.
 
-Tampilan tetap sama (HTML/CSS/JS di `public/`), backend dipindah ke controller Laravel.
-Yang tersambung ke database: **login/daftar akun**, **pengajuan surat**
-(ajukan, verifikasi pengurus RT, minta perbaikan, unggah ulang, lihat dokumen), dan **kas warga**.
-Laporan masyarakat dan data warga (menu Data Warga di luar Kas) masih memakai data contoh di `public/js/app.js`.
+Aplikasi Laravel biasa: halaman dibuat di server dengan **Blade** (`resources/views/`), form dikirim
+dengan POST/PUT/DELETE lalu diarahkan kembali (redirect) dengan pesan berhasil/gagal. Tidak ada API JSON.
+Semua menu tersambung ke database: **login/daftar akun**, **pengajuan surat** (ajukan, verifikasi pengurus RT,
+minta perbaikan, unggah ulang, lihat dokumen, unduh PDF), **laporan masyarakat** (buat laporan + foto,
+tindak lanjut dan penilaian prioritas oleh RT), **data warga** (kependudukan), **kas warga**, dan dashboard.
+Tombol "Hubungi via WhatsApp" memakai nomor WhatsApp akun pengurus RT.
 
 ## Menjalankan di komputer (Laragon)
 
@@ -43,40 +45,50 @@ Akun warga dibuat sendiri lewat tombol **Daftar sekarang** di halaman login.
 ## Struktur
 
 ```
-routes/web.php                    Semua URL (halaman + /api/*)
+routes/web.php                    Semua alamat halaman dan aksi form
 app/Http/Controllers/
-  Controller.php                  helper ok() / fail() untuk respons JSON
-  AuthController.php              me, login, register, logout
-  SuratController.php             daftar, ajukan, keputusan RT, perbaikan, lihat dokumen
-  KasController.php               menu Kas Warga (iuran, pengeluaran, data rumah, rekap)
-app/Models/                       User, Surat, SuratDokumen, KasWarga, KasIuran, KasIuranBulan,
+  Controller.php                  fail(): kembali ke form dengan pesan kesalahan (403/404: halaman error)
+  AuthController.php              login, daftar, logout
+  DashboardController.php         dashboard warga / pengurus RT
+  SuratController.php             pengajuan & status surat (warga), verifikasi + prioritas (RT), dokumen, PDF
+  LaporanController.php           buat laporan & laporan saya (warga), daftar/detail/prioritas/tindak lanjut (RT), foto
+  PendudukController.php          data warga (kependudukan): daftar, tambah, ubah, hapus
+  KasController.php               menu Kas Warga (rekap, iuran, pelaporan, pengeluaran, data rumah, CSV)
+  VerifikasiController.php        halaman publik /verifikasi/{kode}
+app/Http/Middleware/Peran.php     batasi halaman per peran (peran:rt / peran:warga)
+app/Models/                       User, Surat, SuratDokumen, Laporan, Penduduk, KasWarga, KasIuran, KasIuranBulan,
                                   KasPengeluaran
+app/helpers.php                   fungsi kecil untuk tampilan: rp(), tgl(), koma(), tag_warna(), link_wa()
+resources/views/
+  layouts/app.blade.php           kerangka halaman setelah login (sidebar + header)
+  layouts/tamu.blade.php          kerangka halaman login / daftar
+  components/ikon.blade.php       ikon: <x-ikon n="home" />
+  auth/  warga/  rt/  kas/        halaman per bagian
+  errors/                         halaman 403, 404, 500
+  surat-pdf.blade.php             isi PDF surat
+public/css/style.css              tampilan
+public/js/ui.js                   interaksi kecil (tema, menu HP, konfirmasi hapus, form iuran); halaman tetap jalan tanpa ini
 database/migrations/              struktur tabel
 database/seeders/DatabaseSeeder.php  data contoh
-routes/console.php                perintah `sawarga:buat-rt` dan `sawarga:impor-kas`
-resources/views/app.blade.php     halaman utama (pengganti index.html)
-public/css/style.css, public/js/app.js   Tampilan
+routes/console.php                perintah `sawarga:buat-rt`, `sawarga:impor-kas`, `sawarga:prioritas-ai`
 storage/app/private/uploads/      dokumen KTP/KK (nama file acak, tidak bisa diakses langsung)
-bootstrap/app.php                 format error JSON untuk /api/*
+storage/app/private/laporan/      foto pendukung laporan masyarakat
 ```
 
-## Endpoint API
+## Alamat halaman
 
-| Lama (PHP native)              | Baru (Laravel)                |
-|--------------------------------|-------------------------------|
-| GET  api/me.php                | GET  /api/me                  |
-| POST api/login.php             | POST /api/login               |
-| POST api/register.php          | POST /api/register            |
-| POST api/logout.php            | POST /api/logout              |
-| GET/POST api/surat.php         | GET/POST /api/surat           |
-| POST api/surat_keputusan.php   | POST /api/surat/keputusan     |
-| POST api/surat_perbaikan.php   | POST /api/surat/perbaikan     |
-| GET  api/dokumen.php?id=1      | GET  /api/dokumen/1           |
+| Warga | Pengurus RT |
+|-------|-------------|
+| `/dashboard` | `/dashboard` |
+| `/pengajuan-surat` | `/data-warga` (`?tambah=1`, `?ubah={id}`, `?q=`) |
+| `/status-surat`, `/status-surat/{id}` | `/verifikasi-surat`, `/verifikasi-surat/{id}` |
+| `/buat-laporan` | `/laporan-masyarakat`, `/laporan-masyarakat/{id}` |
+| `/laporan-saya` | `/prioritas-laporan` |
+| | `/kas-warga`, `/kas-warga/input-iuran`, `/kas-warga/pelaporan-iuran`, `/kas-warga/pengeluaran`, `/kas-warga/data-rumah`, `/kas-warga/petunjuk` (semua bisa `?tahun=2026`) |
 
-Format respons tetap sama: `{ "ok": true, ... }` atau `{ "ok": false, "error": "..." }`.
-
-Endpoint kas (khusus pengurus RT): `GET /api/kas?tahun=2026`, `POST /api/kas/iuran`, `/api/kas/iuran/hapus`,
-`/api/kas/pengeluaran`, `/api/kas/pengeluaran/hapus`, `/api/kas/warga`, `/api/kas/warga/hapus`.
+Juga `/login`, `/daftar`, `/dokumen/{id}`, `/surat/{id}/pdf`, `/laporan/{id}/foto`, dan `/verifikasi/{kode}` (publik).
+Jika membuka alamat sebelum login, setelah login langsung diarahkan ke alamat itu.
+Alamat yang bukan untuk peran pengguna (mis. warga membuka `/data-warga`) diarahkan ke `/dashboard`.
 
 ## Kas Warga
 
@@ -96,7 +108,7 @@ rumus sheet Pelaporan Iuran di Excel. Karena itu sheet *Data Iuran Warga* tidak 
 Setoran gabungan menambah pemasukan kas tetapi tidak memberi ceklis.
 
 Perbedaan lain dengan Excel: satu bulan hanya bisa dicatat sekali per rumah, dan saldo kumulatif ikut
-membawa sisa kas tahun sebelumnya. Setiap tab bisa diunduh sebagai CSV.
+membawa sisa kas tahun sebelumnya. Setiap tab bisa diunduh sebagai CSV (`/kas-warga/{tab}/csv?tahun=`).
 
 **Impor data dari Excel** (data hanya masuk ke database lokal, file Excel tidak ikut disimpan di proyek):
 ```
@@ -110,7 +122,7 @@ setelahnya.
 
 > **Sementara dinonaktifkan di tampilan.** Pratinjau surat dan PDF unduhan menampilkan ruang tanda
 > tangan kosong (untuk tanda tangan basah). Kode verifikasi dan halaman `/verifikasi/{kode}` di backend
-> tetap berjalan, jadi QR bisa dipasang lagi di `public/js/app.js` (fungsi `previewPage`),
+> tetap berjalan, jadi QR bisa dipasang lagi di `resources/views/warga/surat.blade.php` (bagian preview),
 > `resources/views/surat-pdf.blade.php`, dan `SuratController::pdf()`.
 
 Saat pengurus RT menekan **Setujui Pengajuan** (status `Siap Diunduh`), surat otomatis mendapat
@@ -122,19 +134,50 @@ Kode: `app/Http/Controllers/VerifikasiController.php`, `resources/views/verifika
 
 Supaya QR bisa dipindai dari HP lain, isi `APP_URL` di `.env` dengan alamat yang bisa diakses publik.
 
-## Prioritas surat
+## Prioritas surat (pembobotan + AI)
 
-Setiap pengajuan baru otomatis mendapat `prioritas = 'Sedang'` dan `sumber_prioritas = 'default'`.
-Nilainya diisi sistem, bukan oleh warga. Nilai default diatur lewat `Surat::PRIORITAS_DEFAULT`
-di `app/Models/Surat.php`. Kolom `skor_prioritas` dan `sumber_prioritas = 'ai'` sudah disiapkan
-untuk penilaian otomatis nanti.
+Prioritas surat dihitung dengan pembobotan yang sama seperti laporan masyarakat:
+
+```
+Skor = Urgensi x 40% + Dampak x 40% + Lama menunggu x 20%      (semua skala 1-5)
+Tinggi: skor >= 4,0   |   Sedang: 2,5 - 3,9   |   Rendah: < 2,5
+```
+
+- **Urgensi** (seberapa mendesak waktunya) dan **Dampak** (akibat bagi warga jika terlambat) dinilai 1–5.
+  Panduan nilainya ada di `Surat::PANDUAN` (`app/Models/Surat.php`) dan bisa dibuka di halaman detail pengajuan.
+- **Lama menunggu** dihitung otomatis: 1 hari = 1, 5 hari atau lebih = 5. Berhenti dihitung saat surat
+  disetujui atau ditolak. Karena itu skor dan prioritas dihitung ulang setiap kali data dimuat.
+- Pengajuan baru mulai dari urgensi 3 dan dampak 3. Jika `GEMINI_API_KEY` diisi, setelah warga mengirim
+  pengajuan server meminta **Gemini (Google AI Studio)** menilai urgensi dan dampak berdasarkan panduan tersebut,
+  lengkap dengan alasan (`sumber_prioritas = 'ai'`). Skor tetap dihitung oleh sistem, bukan oleh AI.
+- **Yang dikirim ke AI hanya jenis surat dan teks keperluan.** Nama, NIK, alamat, dan dokumen tidak dikirim.
+- Balasan AI diperiksa ulang di server; jika AI gagal, lambat, atau balasannya tidak valid, nilai tidak berubah.
+- Di halaman verifikasi, pengurus RT melihat rincian pembobotan dan alasan AI, bisa **mengubah urgensi/dampak
+  sendiri** (`sumber_prioritas = 'manual'`, tidak ditimpa AI lagi), atau menekan **Nilai ulang dengan AI**.
+- Daftar Verifikasi Surat mengurutkan pengajuan yang menunggu dari prioritas tertinggi.
+
+Pengaturan di `.env` (ambil key di https://aistudio.google.com/apikey):
+```
+GEMINI_API_KEY=isi_key_anda
+GEMINI_MODEL=gemini-2.5-flash
+GEMINI_TIMEOUT=10
+```
+Setelah mengubah `.env`, jalankan `php artisan config:clear`. Untuk menilai surat lama yang masih default:
+```
+php artisan sawarga:prioritas-ai          # hanya yang masih nilai awal sistem
+php artisan sawarga:prioritas-ai --ulang  # termasuk yang sudah pernah dinilai AI
+```
+Catatan: penilaian berjalan setelah respons dikirim. Di hosting dengan PHP-FPM warga tidak ikut menunggu;
+di `php artisan serve` pengiriman bisa terasa lebih lama beberapa detik (paling lama `GEMINI_TIMEOUT`).
 
 ## Keamanan
 
 - Password disimpan sebagai hash (bcrypt bawaan Laravel).
 - Query lewat Eloquent (prepared statement).
-- Session Laravel (`HttpOnly`, `SameSite=Lax`) + token CSRF (header `X-CSRF-TOKEN`) untuk setiap POST.
-- Cek peran: warga hanya melihat suratnya sendiri, hanya pengurus RT yang bisa memberi keputusan.
+- Session Laravel (`HttpOnly`, `SameSite=Lax`) + token CSRF (`@csrf` di setiap form). Jika sesi habis, form
+  dikembalikan dengan pesan, bukan halaman 419.
+- Semua teks dari pengguna ditampilkan lewat `{{ }}` Blade (otomatis di-escape).
+- Cek peran lewat middleware `peran:rt` / `peran:warga`; warga hanya melihat surat, laporan, dokumen, dan foto miliknya sendiri.
 - Upload dicek dari isi file (PDF/JPG/PNG, maks. 5 MB, maks. 5 file) dan disimpan dengan nama acak.
 - Login dibatasi 5 kali gagal per menit per sesi.
 

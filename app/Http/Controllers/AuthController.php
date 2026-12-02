@@ -4,25 +4,23 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use Illuminate\Database\QueryException;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\View\View;
 
 class AuthController extends Controller
 {
-    // GET /api/me - data akun yang sedang login (null jika belum) + token CSRF.
-    public function me(Request $request): JsonResponse
+    // GET /login
+    public function formLogin(): View
     {
-        return $this->ok([
-            'user' => $request->user()?->toPublic(),
-            'csrf' => csrf_token(),
-        ]);
+        return view('auth.login');
     }
 
-    // POST /api/login {username, password, role: 'warga'|'rt'}
-    public function login(Request $request): JsonResponse
+    // POST /login {username, password, role: 'warga'|'rt'}
+    public function login(Request $request): RedirectResponse
     {
         $username = strtolower(trim((string) $request->input('username')));
         $password = (string) $request->input('password');
@@ -35,7 +33,7 @@ class AuthController extends Controller
         // Batasi 5 kali gagal per menit per sesi.
         $kunci = 'login:' . $request->session()->getId();
         if (RateLimiter::tooManyAttempts($kunci, 5)) {
-            $this->fail('Terlalu banyak percobaan login. Coba lagi dalam 1 menit.', 429);
+            $this->fail('Terlalu banyak percobaan login. Coba lagi dalam 1 menit.');
         }
 
         $user = User::where('username', $username)->first();
@@ -46,7 +44,7 @@ class AuthController extends Controller
 
         if (! $valid) {
             RateLimiter::hit($kunci, 60);
-            $this->fail('Username atau password salah, atau akun belum terdaftar.', 401);
+            $this->fail('Username atau password salah, atau akun belum terdaftar.');
         }
 
         if (Hash::needsRehash($user->password)) {
@@ -56,14 +54,19 @@ class AuthController extends Controller
         RateLimiter::clear($kunci);
         Auth::login($user);
         $request->session()->regenerate();
-        $request->session()->regenerateToken();
 
-        return $this->ok(['user' => $user->toPublic(), 'csrf' => csrf_token()]);
+        // Kembali ke halaman yang dibuka sebelum diminta login (jika ada).
+        return redirect()->intended(route('dashboard'));
     }
 
-    // POST /api/register {nik, nama, wa, alamat, username, password, password2, setuju}
-    // Pendaftaran hanya untuk warga. Akun pengurus RT dibuat lewat `php artisan sawarga:buat-rt`.
-    public function register(Request $request): JsonResponse
+    // GET /daftar
+    public function formDaftar(): View
+    {
+        return view('auth.daftar');
+    }
+
+    // POST /daftar - pendaftaran hanya untuk warga. Akun pengurus RT dibuat lewat `php artisan sawarga:buat-rt`.
+    public function daftar(Request $request): RedirectResponse
     {
         $nik = trim((string) $request->input('nik'));
         $nama = trim((string) $request->input('nama'));
@@ -102,16 +105,17 @@ class AuthController extends Controller
             throw $e;
         }
 
-        return $this->ok(['username' => $username], 201);
+        return redirect()->route('login')->withInput(['username' => $username, 'role' => 'warga'])
+            ->with('ok', 'Akun berhasil dibuat. Silakan login.');
     }
 
-    // POST /api/logout
-    public function logout(Request $request): JsonResponse
+    // POST /logout
+    public function logout(Request $request): RedirectResponse
     {
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return $this->ok(['csrf' => csrf_token()]);
+        return redirect()->route('login');
     }
 }

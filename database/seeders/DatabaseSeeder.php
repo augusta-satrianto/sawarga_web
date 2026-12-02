@@ -2,11 +2,14 @@
 
 namespace Database\Seeders;
 
+use App\Http\Controllers\LaporanController;
 use App\Http\Controllers\SuratController;
 use App\Models\KasIuran;
 use App\Models\KasIuranBulan;
 use App\Models\KasPengeluaran;
 use App\Models\KasWarga;
+use App\Models\Laporan;
+use App\Models\Penduduk;
 use App\Models\Surat;
 use App\Models\User;
 use Illuminate\Database\Seeder;
@@ -16,7 +19,7 @@ use Illuminate\Support\Facades\Storage;
 // Data contoh untuk pengembangan lokal.
 //
 //   php artisan db:seed                 isi data contoh (hanya jika tabel users masih kosong)
-//   php artisan migrate:fresh --seed    KOSONGKAN semua tabel + dokumen upload, lalu isi ulang
+//   php artisan migrate:fresh --seed    KOSONGKAN semua tabel + dokumen/foto upload, lalu isi ulang
 //
 // Akun contoh (JANGAN dipakai di hosting/produksi):
 //   Pengurus RT : ketua.rt   / rt24rahasia
@@ -39,6 +42,7 @@ class DatabaseSeeder extends Seeder
         // Tabel kosong: hapus juga dokumen lama yang tersisa di folder upload.
         $disk = Storage::disk('local');
         $disk->delete($disk->files(SuratController::UPLOAD_DIR));
+        $disk->delete($disk->files(LaporanController::FOTO_DIR));
 
         // ---------- Akun ----------
         $users = [
@@ -113,6 +117,72 @@ class DatabaseSeeder extends Seeder
         $this->command->info('Surat contoh dibuat: ' . count($surat) . ' (masing-masing 2 dokumen)');
 
         $this->kasContoh($akun['ketua.rt']->id);
+        $this->pendudukContoh();
+        $this->laporanContoh($akun);
+    }
+
+    // Data Warga (kependudukan) contoh. Nama dan NIK fiktif.
+    private function pendudukContoh(): void
+    {
+        $data = [
+            ['3273011208900004', 'Budi Santoso', 'Jl. Melati No. 12', 'Kepala Keluarga'],
+            ['3273015411920006', 'Siti Aminah', 'Jl. Melati No. 12', 'Istri'],
+            ['3273010503150001', 'Rafi Santoso', 'Jl. Melati No. 12', 'Anak'],
+            ['3273011807850002', 'Ahmad Fauzi', 'Jl. Mawar No. 08', 'Kepala Keluarga'],
+            ['3273014402880003', 'Nur Aisyah', 'Jl. Mawar No. 08', 'Istri'],
+            ['3273016509900009', 'Dewi Lestari', 'Jl. Anggrek No. 21', 'Kepala Keluarga'],
+            ['3273011010120005', 'Galih Pratama', 'Jl. Anggrek No. 21', 'Anak'],
+            ['3273012303800007', 'Andi Pratama', 'Jl. Melati No. 14', 'Kepala Keluarga'],
+            ['3273016107830008', 'Nina Herlina', 'Jl. Kenanga No. 03', 'Kepala Keluarga'],
+            ['3273011502950010', 'Fajar Nugraha', 'Jl. Kenanga No. 05', 'Kepala Keluarga'],
+        ];
+        foreach ($data as [$nik, $nama, $alamat, $hubungan]) {
+            Penduduk::create(compact('nik', 'nama', 'alamat', 'hubungan'));
+        }
+        $this->command->info('Data warga contoh dibuat: ' . count($data));
+    }
+
+    // Laporan masyarakat contoh dari akun warga.
+    private function laporanContoh(array $akun): void
+    {
+        // [pelapor, judul, lokasi, deskripsi, status, urgensi, dampak, catatan RT, dibuat (hari lalu), selesai (hari lalu)]
+        $data = [
+            ['budi', 'Genangan air di Gang Melati', 'Gang Melati, dekat rumah No. 14',
+                'Setelah hujan, air menggenang setinggi kurang lebih 20 cm dan menutup akses jalan. Kondisi ini mengganggu akses sekitar 8 rumah.',
+                'Sedang Diproses', 5, 5, 'Saluran sedang dicek bersama petugas kebersihan.', 4, null],
+            ['dewi', 'Lampu jalan depan pos ronda mati', 'Depan pos ronda Blok C',
+                'Lampu mati sudah lima hari; jalan gelap pada malam hari.', 'Sedang Diproses', 3, 4, null, 6, null],
+            ['ahmad', 'Bangku taman warga rusak', 'Taman warga RT 24',
+                'Dua bangku taman patah dan berbahaya bagi anak.', 'Sedang Diproses', 2, 3, null, 3, null],
+            ['siti', 'Cat pagar balai warga mengelupas', 'Balai warga RT 24',
+                'Cat pagar balai warga mengelupas.', 'Sedang Diproses', 1, 1, null, 2, null],
+            ['budi', 'Pohon condong ke jalan', 'Jl. Melati, dekat pos ronda',
+                'Pohon besar condong ke jalan dan dikhawatirkan tumbang saat hujan angin.', 'Selesai', 4, 4,
+                'Pohon sudah dipangkas bersama warga.', 20, 18],
+        ];
+
+        foreach ($data as [$u, $judul, $lokasi, $deskripsi, $status, $urg, $dam, $catatan, $hari, $selesai]) {
+            $dibuat = now()->subDays($hari)->setTime(8, random_int(0, 59));
+            $l = Laporan::create([
+                'user_id' => $akun[$u]->id,
+                'judul' => $judul,
+                'lokasi' => $lokasi,
+                'deskripsi' => $deskripsi,
+                'status' => $status,
+                'urgensi' => $urg,
+                'dampak' => $dam,
+                'catatan' => $catatan,
+                'ditangani_oleh' => $catatan ? $akun['ketua.rt']->id : null,
+                'selesai_pada' => $selesai !== null ? now()->subDays($selesai)->setTime(15, 0) : null,
+            ]);
+            // created_at tidak ada di $fillable, jadi diisi langsung tanpa timestamp otomatis.
+            $l->no_laporan = sprintf('LAP-%s-%03d', $dibuat->format('Y'), $l->id);
+            $l->created_at = $dibuat;
+            $l->updated_at = $selesai !== null ? $l->selesai_pada : $dibuat;
+            $l->timestamps = false;
+            $l->save();
+        }
+        $this->command->info('Laporan contoh dibuat: ' . count($data));
     }
 
     // Data kas contoh (nama fiktif). Data asli diimpor dari Excel: php artisan sawarga:impor-kas "file.xlsx" --hapus

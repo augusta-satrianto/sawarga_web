@@ -4,6 +4,7 @@ use App\Models\KasIuran;
 use App\Models\KasIuranBulan;
 use App\Models\KasPengeluaran;
 use App\Models\KasWarga;
+use App\Models\Surat;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -44,6 +45,39 @@ Artisan::command('sawarga:buat-rt {username} {nama=Ketua RT 24}', function (stri
 
     return 0;
 })->purpose('Membuat atau mengganti password akun pengurus RT');
+
+// Minta rekomendasi prioritas AI untuk surat yang belum selesai diproses.
+// Default: hanya surat yang prioritasnya masih nilai awal sistem. --ulang: nilai ulang juga yang sudah dinilai AI.
+// Prioritas yang ditetapkan manual oleh RT tidak pernah diubah oleh perintah ini.
+// Pemakaian: php artisan sawarga:prioritas-ai [--ulang]
+Artisan::command('sawarga:prioritas-ai {--ulang : Nilai ulang juga surat yang sudah dinilai AI}', function () {
+    if (! Surat::aiAktif()) {
+        $this->error('GEMINI_API_KEY di file .env masih kosong.');
+
+        return 1;
+    }
+    $surat = Surat::whereIn('status', ['Menunggu Verifikasi', 'Perlu Perbaikan', 'Diproses'])
+        ->whereIn('sumber_prioritas', $this->option('ulang') ? ['default', 'ai'] : ['default'])
+        ->orderBy('id')->get();
+    if ($surat->isEmpty()) {
+        $this->info('Tidak ada surat yang perlu dinilai.');
+
+        return 0;
+    }
+
+    $ok = 0;
+    foreach ($surat as $s) {
+        if ($s->nilaiDenganAi()) {
+            $ok++;
+            $this->line("{$s->no_pengajuan}: {$s->prioritas} ({$s->skor_prioritas}) - {$s->alasan_prioritas}");
+        } else {
+            $this->warn("{$s->no_pengajuan}: gagal, prioritas tidak diubah (lihat storage/logs/laravel.log).");
+        }
+    }
+    $this->info("Selesai: $ok dari {$surat->count()} surat dinilai AI.");
+
+    return $ok === $surat->count() ? 0 : 1;
+})->purpose('Minta rekomendasi prioritas AI untuk surat yang belum diproses');
 
 // Impor data kas dari file Excel "Laporan Keuangan RT" (sheet Data Warga, Input Iuran, Pengeluaran).
 // Sheet Data Iuran Warga (ceklis manual) tidak diimpor: ceklis hanya berasal dari Input Iuran,
