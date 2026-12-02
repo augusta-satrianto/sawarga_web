@@ -6,6 +6,7 @@ use App\Models\KasIuran;
 use App\Models\KasIuranBulan;
 use App\Models\KasPengeluaran;
 use App\Models\KasWarga;
+use App\Models\Penduduk;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -51,6 +52,12 @@ class KasController extends Controller
         }
         if ($tab === 'input-iuran' || $tab === 'pelaporan-iuran') {
             $data['bayar'] = $this->bayar($tahun);
+        }
+        if ($tab === 'data-rumah') {
+            // Daftar KK dari Data Warga (untuk menautkan rumah) dan jumlah anggota per KK.
+            $data['daftarKk'] = Penduduk::whereNotNull('no_kk')->orderByRaw(Penduduk::URUT_HUBUNGAN)->get(['no_kk', 'nama', 'alamat'])
+                ->unique('no_kk')->sortBy('no_kk')->values();
+            $data['jumlahAnggota'] = Penduduk::whereNotNull('no_kk')->selectRaw('no_kk, COUNT(*) n')->groupBy('no_kk')->pluck('n', 'no_kk');
         }
         if ($tab === 'pengeluaran') {
             $data['pengeluaran'] = KasPengeluaran::whereYear('tanggal', $tahun)
@@ -202,6 +209,7 @@ class KasController extends Controller
     // POST /kas-warga/rumah (tambah) atau PUT /kas-warga/rumah/{id} (ubah).
     public function simpanWarga(Request $request, ?int $rumah = null): RedirectResponse
     {
+        $noKk = preg_replace('/\D/', '', (string) $request->input('no_kk'));
         $noRumah = $this->teks($request->input('no_rumah'), 40);
         $nama = $this->teks($request->input('nama'), 100);
         $nominal = $this->angka($request->input('nominal_iuran'));
@@ -212,11 +220,25 @@ class KasController extends Controller
 
         $warga = $rumah ? KasWarga::find($rumah) : new KasWarga;
         if (! $warga) $this->fail('Data rumah tidak ditemukan.', 404);
+
+        // No KK (opsional) menautkan rumah ini ke keluarga di menu Data Warga.
+        if ($noKk !== '') {
+            if (strlen($noKk) !== 16) $this->fail('No KK harus 16 digit angka.');
+            if (! Penduduk::where('no_kk', $noKk)->exists()) $this->fail('No KK tersebut belum ada di menu Data Warga.');
+            if (KasWarga::where('no_kk', $noKk)->when($warga->exists, fn ($q) => $q->whereKeyNot($warga->id))->exists()) {
+                $this->fail('No KK tersebut sudah ditautkan ke rumah lain.');
+            }
+            // Nama kosong = pakai nama kepala keluarga.
+            if ($nama === '') {
+                $nama = (string) Penduduk::where('no_kk', $noKk)->orderByRaw(Penduduk::URUT_HUBUNGAN)->value('nama');
+            }
+        }
         $dobel = KasWarga::where('no_rumah', $noRumah)->where('nama', $nama ?: null)
             ->when($warga->exists, fn ($q) => $q->whereKeyNot($warga->id))->exists();
         if ($dobel) $this->fail('Rumah dan nama tersebut sudah ada di Data Warga.');
 
         $warga->fill([
+            'no_kk' => $noKk ?: null,
             'no_rumah' => $noRumah,
             'nama' => $nama ?: null,
             'nominal_iuran' => $nominal,
@@ -255,9 +277,9 @@ class KasController extends Controller
                 KasPengeluaran::whereYear('tanggal', $tahun)->orderBy('tanggal')->get()->map(fn (KasPengeluaran $p) => [
                     $p->tanggal->toDateString(), $p->kategori, $p->peruntukan ?? '', $p->uraian, $p->nominal, $p->dibayar_kepada ?? '',
                 ])->all()),
-            default => array_merge([['No', 'Blok / No. Rumah', 'Nama Warga', 'Nominal Iuran', 'Keterangan']],
+            default => array_merge([['No', 'Blok / No. Rumah', 'No KK', 'Nama Warga', 'Nominal Iuran', 'Keterangan']],
                 KasWarga::orderBy('no_rumah')->orderBy('id')->get()->values()->map(fn (KasWarga $w, $i) => [
-                    $i + 1, $w->no_rumah, $w->nama ?? '', $w->nominal_iuran, $w->keterangan ?? '',
+                    $i + 1, $w->no_rumah, $w->no_kk ? "'" . $w->no_kk : '', $w->nama ?? '', $w->nominal_iuran, $w->keterangan ?? '',
                 ])->all()),
         };
 

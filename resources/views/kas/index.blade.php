@@ -36,11 +36,12 @@
             <div class="card stat kc r"><div><span>Pengeluaran {{ $tahun }}</span><strong>{{ rp($totalKeluar) }}</strong><small>Dari sheet Pengeluaran</small></div><div class="ic r"><x-ikon n="arrdn" /></div></div>
         </div>
 
-        <nav class="tabs2 ktabs" aria-label="Bagian Kas Warga">
+        {{-- Sengaja <div>, bukan <nav>: gaya "nav" di CSS khusus untuk menu sidebar. --}}
+        <div class="tabs2 ktabs" role="navigation" aria-label="Bagian Kas Warga">
             @foreach ($TAB as $k => $t)
                 <a class="tb {{ $tab === $k ? 'on' : '' }}" href="{{ $urlTab($k) }}" @if ($tab === $k) aria-current="page" @endif>{{ $t }}</a>
             @endforeach
-        </nav>
+        </div>
 
         @if ($form)
             @include('kas.form-' . $tab)

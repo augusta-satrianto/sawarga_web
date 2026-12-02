@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Penduduk;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
@@ -66,9 +68,14 @@ class AuthController extends Controller
     }
 
     // POST /daftar - pendaftaran hanya untuk warga. Akun pengurus RT dibuat lewat `php artisan sawarga:buat-rt`.
+    // Akun disambungkan ke menu Data Warga lewat NIK:
+    //   - NIK sudah ada di Data Warga  -> No KK harus sama dengan data RT.
+    //   - NIK belum ada                -> otomatis ditambahkan ke Data Warga (agar RT melihatnya dalam KK-nya).
     public function daftar(Request $request): RedirectResponse
     {
         $nik = trim((string) $request->input('nik'));
+        $noKk = preg_replace('/\s+/', '', (string) $request->input('no_kk'));
+        $hubungan = $request->input('hubungan');
         $nama = trim((string) $request->input('nama'));
         $wa = preg_replace('/[\s-]/', '', trim((string) $request->input('wa')));
         $alamat = trim((string) $request->input('alamat'));
@@ -77,6 +84,8 @@ class AuthController extends Controller
         $password2 = (string) $request->input('password2');
 
         if (! preg_match('/^\d{16}$/', $nik)) $this->fail('NIK harus 16 digit angka.');
+        if (! preg_match('/^\d{16}$/', $noKk)) $this->fail('No KK harus 16 digit angka.');
+        if (! in_array($hubungan, Penduduk::HUBUNGAN, true)) $this->fail('Pilih hubungan Anda dalam Kartu Keluarga.');
         if (mb_strlen($nama) < 3 || mb_strlen($nama) > 100) $this->fail('Nama lengkap wajib diisi.');
         if (! preg_match('/^(0|\+?62)8\d{7,12}$/', $wa)) $this->fail('Nomor WhatsApp tidak valid. Contoh: 081234567890.');
         if (mb_strlen($alamat) < 5 || mb_strlen($alamat) > 255) $this->fail('Alamat wajib diisi lengkap.');
@@ -89,16 +98,32 @@ class AuthController extends Controller
         if (User::where('username', $username)->exists()) $this->fail('Username sudah dipakai.');
         if (User::where('nik', $nik)->exists()) $this->fail('NIK sudah terdaftar.');
 
+        $penduduk = Penduduk::where('nik', $nik)->first();
+        if ($penduduk && $penduduk->no_kk && $penduduk->no_kk !== $noKk) {
+            $this->fail('No KK tidak sesuai dengan Data Warga di pengurus RT. Periksa kembali atau hubungi pengurus RT.');
+        }
+        if (! $penduduk && $hubungan === 'Kepala Keluarga' && Penduduk::where('no_kk', $noKk)->where('hubungan', 'Kepala Keluarga')->exists()) {
+            $this->fail('KK ini sudah punya Kepala Keluarga di Data Warga. Pilih hubungan lain.');
+        }
+
         try {
-            User::create([
-                'username' => $username,
-                'password' => $password,
-                'role' => 'warga',
-                'nama' => $nama,
-                'nik' => $nik,
-                'wa' => $wa,
-                'alamat' => $alamat,
-            ]);
+            DB::transaction(function () use ($username, $password, $nama, $nik, $noKk, $wa, $alamat, $hubungan, $penduduk) {
+                User::create([
+                    'username' => $username,
+                    'password' => $password,
+                    'role' => 'warga',
+                    'nama' => $nama,
+                    'nik' => $nik,
+                    'no_kk' => $noKk,
+                    'wa' => $wa,
+                    'alamat' => $alamat,
+                ]);
+                if (! $penduduk) {
+                    Penduduk::create(['nik' => $nik, 'no_kk' => $noKk, 'nama' => $nama, 'alamat' => $alamat, 'hubungan' => $hubungan]);
+                } elseif (! $penduduk->no_kk) {
+                    $penduduk->update(['no_kk' => $noKk]);
+                }
+            });
         } catch (QueryException $e) {
             // Dua pendaftaran bersamaan dengan username/NIK sama.
             if ($e->getCode() === '23000') $this->fail('Username atau NIK sudah terdaftar.');

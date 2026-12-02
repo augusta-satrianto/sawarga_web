@@ -2088,3 +2088,90 @@ table a:not(.btn):not(.lk2):not(.lk) {
   color: var(--mut);
   margin: 0 0 20px;
 }
+
+/* ---------- Data Warga per Kartu Keluarga ---------- */
+table.kkt tr.kk1 td {
+  border-top: 2px solid var(--line);
+}
+table.kkt tbody tr:first-child td {
+  border-top: 0;
+}
+table.kkt td:first-child a,
+table.kkt td:first-child small {
+  display: block;
+}
+table.kkt td:first-child a {
+  color: var(--blue);
+  font-size: 13px;
+  text-decoration: none;
+}
+table.kkt td:first-child small {
+  font-size: 12px;
+  margin-top: 2px;
+}
+table.kkt .tag {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.kkc {
+  margin-bottom: 16px;
+  border-left: 3px solid var(--blue);
+}
+.kkc h3.mono {
+  margin: 2px 0 0;
+  font-size: 18px;
+}
+.kkg {
+  align-items: start;
+}
+.kkr {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.kkr b {
+  font-size: 18px;
+}
+.kkr .btn {
+  margin-top: 6px;
+}
+.kkb {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+.kkb i {
+  font-style: normal;
+  font-size: 11px;
+  text-align: center;
+  padding: 4px 0;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: var(--mut);
+}
+.kkb i.on {
+  background: var(--okS);
+  border-color: transparent;
+  color: var(--ok);
+  font-weight: 600;
+}
+.kkc table.kt {
+  min-width: 0;
+}
+.kkc table.kt th,
+.kkc table.kt td {
+  padding: 10px 8px;
+  white-space: normal;
+}
+.kkg {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+@media (max-width: 1000px) {
+  .kkg {
+    grid-template-columns: 1fr;
+  }
+}

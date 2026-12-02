@@ -90,6 +90,21 @@ Juga `/login`, `/daftar`, `/dokumen/{id}`, `/surat/{id}/pdf`, `/laporan/{id}/fot
 Jika membuka alamat sebelum login, setelah login langsung diarahkan ke alamat itu.
 Alamat yang bukan untuk peran pengguna (mis. warga membuka `/data-warga`) diarahkan ke `/dashboard`.
 
+## Data Warga & Kartu Keluarga (No KK)
+
+Data warga, akun warga, dan rumah di Kas Warga saling terhubung lewat **NIK** dan **No KK**:
+
+- **Data Warga** (pengurus RT) wajib diisi No KK. Daftar warga dikelompokkan per KK; klik No KK untuk melihat
+  satu keluarga: anggota, akun login yang sudah dibuat, rumah di Kas Warga, dan iuran yang sudah lunas tahun ini.
+  Satu KK hanya boleh punya satu Kepala Keluarga.
+- **Kas Warga → Data Warga**: setiap rumah bisa ditautkan ke satu No KK (opsional, karena ada rumah kosong/ruko).
+  Nama rumah yang dikosongkan otomatis memakai nama kepala keluarga.
+- **Daftar akun warga** meminta No KK dan hubungan dalam KK:
+  - NIK sudah ada di Data Warga → No KK harus sama dengan data RT (jika beda, pendaftaran ditolak).
+  - NIK belum ada → otomatis ditambahkan ke Data Warga sehingga langsung terlihat di KK-nya oleh RT.
+
+Data contoh (seeder): 18 jiwa dalam 8 KK. budi dan siti satu KK (`3273010101260001`, rumah A1 No. 01).
+
 ## Kas Warga
 
 Menu **Kas Warga** (pengurus RT) mengikuti sheet di file Excel *Laporan Keuangan RT*:

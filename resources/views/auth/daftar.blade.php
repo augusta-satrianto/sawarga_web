@@ -15,8 +15,14 @@
         <h2 style="margin-bottom:6px">Buat akun baru</h2>
         <p class="sub" style="margin:0 0 6px">Isi data sesuai identitas Anda. Akun akan terdaftar sebagai Warga.</p>
 
-        <label for="gn">NIK</label>
-        <input id="gn" name="nik" value="{{ old('nik') }}" inputmode="numeric" maxlength="16" placeholder="Masukkan 16 digit NIK" autocomplete="off">
+        <div class="g2">
+            <div><label for="gn">NIK</label><input id="gn" name="nik" value="{{ old('nik') }}" inputmode="numeric" maxlength="16" placeholder="16 digit NIK" autocomplete="off"></div>
+            <div><label for="gk">No KK</label><input id="gk" name="no_kk" value="{{ old('no_kk') }}" inputmode="numeric" maxlength="16" placeholder="16 digit nomor Kartu Keluarga" autocomplete="off"></div>
+        </div>
+        <label for="gh">Hubungan dalam Kartu Keluarga</label>
+        <select id="gh" name="hubungan">
+            @foreach (\App\Models\Penduduk::HUBUNGAN as $h)<option @selected(old('hubungan', 'Kepala Keluarga') === $h)>{{ $h }}</option>@endforeach
+        </select>
         <div class="g2">
             <div><label for="gm">Nama Lengkap</label><input id="gm" name="nama" value="{{ old('nama') }}" placeholder="Nama sesuai KTP" autocomplete="name"></div>
             <div><label for="gw">Nomor WhatsApp</label><input id="gw" name="wa" value="{{ old('wa') }}" inputmode="tel" placeholder="Contoh: 081234567890" autocomplete="tel"></div>
