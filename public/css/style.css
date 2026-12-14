@@ -2175,3 +2175,9 @@ table.kkt .tag {
     grid-template-columns: 1fr;
   }
 }
+
+/* Kolom grid detail boleh menyempit; isi yang lebar (diagram alur, tabel) digeser di dalam kotaknya sendiri. */
+.dg > *,
+.dg2 > * {
+  min-width: 0;
+}

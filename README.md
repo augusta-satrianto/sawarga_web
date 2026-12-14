@@ -185,6 +185,26 @@ php artisan sawarga:prioritas-ai --ulang  # termasuk yang sudah pernah dinilai A
 Catatan: penilaian berjalan setelah respons dikirim. Di hosting dengan PHP-FPM warga tidak ikut menunggu;
 di `php artisan serve` pengiriman bisa terasa lebih lama beberapa detik (paling lama `GEMINI_TIMEOUT`).
 
+## Prioritas laporan masyarakat (pembobotan + AI)
+
+Sama seperti surat: **Skor = Urgensi 40% + Dampak 40% + Lama menunggu 20%** (skala 1–5).
+
+- Jika `GEMINI_API_KEY` diisi, setelah warga mengirim laporan server meminta Gemini menilai **urgensi**
+  (seberapa mendesak ditangani) dan **dampak** (seberapa banyak warga terganggu) sesuai `Laporan::PANDUAN`,
+  lengkap dengan alasan. Yang dikirim hanya judul, lokasi, dan deskripsi; nama pelapor dan foto tidak.
+- Tanpa key (atau jika AI gagal), laporan baru tetap bernilai 3/3 sampai dinilai RT.
+- Di detail laporan, RT melihat rincian skor dan alasan AI, bisa mengubah urgensi/dampak sendiri
+  (`sumber_prioritas = 'manual'`, tidak ditimpa AI lagi), atau menekan **Nilai ulang dengan AI**.
+- Kolom alasan di menu Prioritas Laporan menampilkan alasan dari AI.
+- Kode bersama untuk surat dan laporan: `app/Models/Concerns/PenilaianAi.php`.
+
+Menilai surat & laporan lama yang masih nilai awal:
+```
+php artisan sawarga:prioritas-ai                  # surat dan laporan
+php artisan sawarga:prioritas-ai --hanya=laporan  # laporan saja
+php artisan sawarga:prioritas-ai --ulang          # termasuk yang sudah pernah dinilai AI
+```
+
 ## Keamanan
 
 - Password disimpan sebagai hash (bcrypt bawaan Laravel).

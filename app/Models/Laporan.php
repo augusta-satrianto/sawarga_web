@@ -2,17 +2,20 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\PenilaianAi;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 // Laporan Masyarakat dari warga.
 class Laporan extends Model
 {
+    use PenilaianAi;
+
     protected $table = 'laporan';
 
     protected $fillable = [
         'no_laporan', 'user_id', 'judul', 'lokasi', 'deskripsi', 'foto', 'foto_mime',
-        'status', 'urgensi', 'dampak', 'catatan', 'ditangani_oleh', 'selesai_pada',
+        'status', 'urgensi', 'dampak', 'sumber_prioritas', 'alasan_prioritas', 'catatan', 'ditangani_oleh', 'selesai_pada',
     ];
 
     protected $casts = ['selesai_pada' => 'datetime'];
@@ -52,6 +55,50 @@ class Laporan extends Model
             'skor' => $skor,
             'prioritas' => Surat::kategori($skor),
         ];
+    }
+
+    // Panduan penilaian laporan (dipakai di prompt AI dan ditampilkan ke pengurus RT).
+    public const PANDUAN = [
+        'urgensi' => [
+            5 => 'Bahaya sekarang juga: mengancam keselamatan, kebakaran, banjir masuk rumah, kabel listrik putus',
+            4 => 'Perlu ditangani dalam 1-2 hari, mis. akses jalan tertutup atau lampu jalan mati di area rawan',
+            3 => 'Perlu ditangani dalam minggu ini',
+            2 => 'Bisa dijadwalkan, tidak mendesak',
+            1 => 'Usulan atau perbaikan kecil tanpa batas waktu',
+        ],
+        'dampak' => [
+            5 => 'Mengenai seluruh lingkungan RT atau membahayakan banyak orang',
+            4 => 'Mengenai banyak rumah (lebih dari 5) atau fasilitas umum penting',
+            3 => 'Mengenai beberapa rumah atau satu fasilitas umum',
+            2 => 'Mengenai satu-dua rumah saja',
+            1 => 'Hampir tidak ada yang terganggu (mis. estetika)',
+        ],
+    ];
+
+    // Simpan urgensi & dampak beserta asal penilaiannya (default / ai / manual).
+    public function setKriteria(int $urgensi, int $dampak, string $sumber, ?string $alasan): void
+    {
+        $this->forceFill([
+            'urgensi' => $urgensi,
+            'dampak' => $dampak,
+            'sumber_prioritas' => $sumber,
+            'alasan_prioritas' => $alasan ? mb_substr($alasan, 0, 250) : null,
+        ]);
+        // Penilaian prioritas tidak mengubah "terakhir diperbarui" laporan.
+        $this->timestamps = false;
+        $this->save();
+        $this->timestamps = true;
+    }
+
+    // Yang dikirim ke AI HANYA judul, lokasi, dan deskripsi laporan (tanpa nama pelapor atau foto).
+    protected function promptAi(): array
+    {
+        $instruksi = self::instruksiAi('laporan masalah lingkungan', self::PANDUAN, 'laporan',
+            'seberapa banyak warga yang terganggu atau terancam');
+        $data = 'Tanggal hari ini: ' . now()->translatedFormat('d F Y') . "\n"
+            . self::bungkusAi('laporan', 'Judul: ' . $this->judul . "\nLokasi: " . ($this->lokasi ?: '-') . "\nDeskripsi: " . $this->deskripsi, 2000);
+
+        return [$instruksi, $data];
     }
 
     // Alasan singkat sesuai kategori prioritas.

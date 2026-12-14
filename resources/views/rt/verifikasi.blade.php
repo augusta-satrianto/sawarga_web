@@ -18,7 +18,7 @@
                         <td>{{ $s->jenis }}</td>
                         <td>{{ tgl($s->created_at) }}</td>
                         <td><span class="tag {{ tag_warna($s->status) }}">{{ $s->status }}</span></td>
-                        <td><span class="tag {{ prio_warna($p) }}" title="{{ $s->alasan_prioritas ?: $src[$s->sumber_prioritas] ?? '' }}">{{ $p }}{{ $s->sumber_prioritas === 'ai' ? ' • AI' : '' }}</span></td>
+                        <td><span class="tag {{ prio_warna($p) }}" title="{{ $s->alasan_prioritas ?: $src[$s->sumber_prioritas] ?? '' }}">{{ $p }}</span></td>
                         <td><a class="btn" href="{{ route('verifikasi.show', $s) }}"><x-ikon n="eye" />Periksa</a></td>
                     </tr>
                 @empty

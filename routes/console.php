@@ -4,6 +4,7 @@ use App\Models\KasIuran;
 use App\Models\KasIuranBulan;
 use App\Models\KasPengeluaran;
 use App\Models\KasWarga;
+use App\Models\Laporan;
 use App\Models\Surat;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -46,38 +47,48 @@ Artisan::command('sawarga:buat-rt {username} {nama=Ketua RT 24}', function (stri
     return 0;
 })->purpose('Membuat atau mengganti password akun pengurus RT');
 
-// Minta rekomendasi prioritas AI untuk surat yang belum selesai diproses.
-// Default: hanya surat yang prioritasnya masih nilai awal sistem. --ulang: nilai ulang juga yang sudah dinilai AI.
-// Prioritas yang ditetapkan manual oleh RT tidak pernah diubah oleh perintah ini.
-// Pemakaian: php artisan sawarga:prioritas-ai [--ulang]
-Artisan::command('sawarga:prioritas-ai {--ulang : Nilai ulang juga surat yang sudah dinilai AI}', function () {
+// Minta penilaian prioritas AI (urgensi & dampak) untuk surat dan laporan yang belum selesai.
+// Default: hanya yang masih nilai awal sistem. --ulang: nilai ulang juga yang sudah dinilai AI.
+// Penilaian manual pengurus RT tidak pernah diubah oleh perintah ini.
+// Pemakaian: php artisan sawarga:prioritas-ai [--ulang] [--hanya=surat|laporan]
+Artisan::command('sawarga:prioritas-ai {--ulang : Nilai ulang juga yang sudah dinilai AI} {--hanya= : surat atau laporan saja}', function () {
     if (! Surat::aiAktif()) {
         $this->error('GEMINI_API_KEY di file .env masih kosong.');
 
         return 1;
     }
-    $surat = Surat::whereIn('status', ['Menunggu Verifikasi', 'Perlu Perbaikan', 'Diproses'])
-        ->whereIn('sumber_prioritas', $this->option('ulang') ? ['default', 'ai'] : ['default'])
-        ->orderBy('id')->get();
-    if ($surat->isEmpty()) {
-        $this->info('Tidak ada surat yang perlu dinilai.');
+    $sumber = $this->option('ulang') ? ['default', 'ai'] : ['default'];
+    $hanya = $this->option('hanya');
+    $daftar = collect();
+    if ($hanya !== 'laporan') {
+        $daftar = $daftar->merge(Surat::whereIn('status', ['Menunggu Verifikasi', 'Perlu Perbaikan', 'Diproses'])
+            ->whereIn('sumber_prioritas', $sumber)->orderBy('id')->get());
+    }
+    if ($hanya !== 'surat') {
+        $daftar = $daftar->merge(Laporan::where('status', '!=', 'Selesai')
+            ->whereIn('sumber_prioritas', $sumber)->orderBy('id')->get());
+    }
+    if ($daftar->isEmpty()) {
+        $this->info('Tidak ada surat atau laporan yang perlu dinilai.');
 
         return 0;
     }
 
     $ok = 0;
-    foreach ($surat as $s) {
-        if ($s->nilaiDenganAi()) {
+    foreach ($daftar as $x) {
+        $no = $x instanceof Surat ? $x->no_pengajuan : $x->no_laporan;
+        if ($x->nilaiDenganAi()) {
             $ok++;
-            $this->line("{$s->no_pengajuan}: {$s->prioritas} ({$s->skor_prioritas}) - {$s->alasan_prioritas}");
+            $r = $x->rincianPrioritas();
+            $this->line("$no: urgensi {$r['urgensi']}, dampak {$r['dampak']} -> {$r['prioritas']} ({$r['skor']}) - {$x->alasan_prioritas}");
         } else {
-            $this->warn("{$s->no_pengajuan}: gagal, prioritas tidak diubah (lihat storage/logs/laravel.log).");
+            $this->warn("$no: gagal, nilai tidak diubah (lihat storage/logs/laravel.log).");
         }
     }
-    $this->info("Selesai: $ok dari {$surat->count()} surat dinilai AI.");
+    $this->info("Selesai: $ok dari {$daftar->count()} dinilai AI.");
 
-    return $ok === $surat->count() ? 0 : 1;
-})->purpose('Minta rekomendasi prioritas AI untuk surat yang belum diproses');
+    return $ok === $daftar->count() ? 0 : 1;
+})->purpose('Minta penilaian prioritas AI untuk surat dan laporan yang belum selesai');
 
 // Impor data kas dari file Excel "Laporan Keuangan RT" (sheet Data Warga, Input Iuran, Pengeluaran).
 // Sheet Data Iuran Warga (ceklis manual) tidak diimpor: ceklis hanya berasal dari Input Iuran,

@@ -24,7 +24,7 @@
                         <td>{{ $l->user->nama }}</td>
                         <td>{{ tgl($l->created_at) }}</td>
                         <td><span class="tag {{ tag_warna($l->status) }}">{{ $l->status }}</span></td>
-                        <td><span class="tag {{ prio_warna($p) }}">{{ $p }}</span></td>
+                        <td><span class="tag {{ prio_warna($p) }}" title="{{ $l->alasan_prioritas }}">{{ $p }}</span></td>
                         <td><a class="btn" href="{{ route('laporan.show', $l) }}"><x-ikon n="eye" />Detail</a></td>
                     </tr>
                 @empty

@@ -8,6 +8,9 @@
         $p = $r['prioritas'];
         $done = $l->status === 'Selesai' ? 5 : 3;
         $steps = ['Laporan masuk', 'Penilaian kriteria', 'Rekomendasi tampil', 'Pemeriksaan pengurus', 'Penanganan akhir'];
+        $src = ['default' => 'Nilai awal sistem', 'ai' => 'Dinilai AI', 'manual' => 'Dinilai pengurus RT'];
+        $B = \App\Models\Surat::BOBOT;
+        $panduan = \App\Models\Laporan::PANDUAN;
     @endphp
     <div class="wrap">
         @if ($dariPrioritas)
@@ -52,7 +55,26 @@
                         <div><small>Dampak</small><b>{{ $r['dampak'] }}/5</b></div>
                         <div><small>Menunggu</small><b>{{ $r['lama_hari'] }} hari</b></div>
                     </div>
-                    <div class="alr {{ prio_warna($p) ?: 'n' }}">Skor {{ koma($r['skor']) }}. {{ \App\Models\Laporan::ALASAN[$p] }}</div>
+                    <p class="sub" style="margin:10px 0 0">{{ $src[$l->sumber_prioritas] ?? '' }}. Skor = {{ $r['urgensi'] }}×40% + {{ $r['dampak'] }}×40% + {{ $r['lama_nilai'] }}×20% = <b>{{ koma($r['skor']) }}</b></p>
+                    @if ($l->sumber_prioritas === 'ai' && $l->alasan_prioritas)
+                        <div class="alr b" style="margin-top:10px"><b>Alasan AI:</b> {{ $l->alasan_prioritas }}</div>
+                    @else
+                        <div class="alr {{ prio_warna($p) ?: 'n' }}" style="margin-top:10px">{{ $l->alasan_prioritas ?: \App\Models\Laporan::ALASAN[$p] }}</div>
+                    @endif
+                    @if ($aiAktif)
+                        <form method="POST" action="{{ route('laporan.prioritas-ai', $l) }}" style="margin-top:12px">
+                            @csrf
+                            @if ($dariPrioritas)<input type="hidden" name="dari" value="prioritas">@endif
+                            <button class="btn full" data-sibuk="Meminta rekomendasi AI…"><x-ikon n="trend" />Nilai ulang dengan AI</button>
+                        </form>
+                    @endif
+                    <details class="pdx">
+                        <summary>Panduan penilaian urgensi &amp; dampak</summary>
+                        @foreach (['urgensi' => 'Urgensi: seberapa mendesak harus ditangani', 'dampak' => 'Dampak: seberapa banyak warga terganggu'] as $k => $judul)
+                            <div style="margin-top:10px"><b>{{ $judul }}</b><ol class="pdn">@foreach ([5, 4, 3, 2, 1] as $n)<li><i>{{ $n }}</i>{{ $panduan[$k][$n] }}</li>@endforeach</ol></div>
+                        @endforeach
+                        <p class="sub">Lama menunggu dihitung otomatis: 1 hari = 1, dan 5 hari atau lebih = 5. Berhenti dihitung saat laporan selesai.</p>
+                    </details>
                 </div>
                 <form class="card" method="POST" action="{{ route('laporan.tindak', $l) }}" style="margin-top:18px" novalidate>
                     @csrf

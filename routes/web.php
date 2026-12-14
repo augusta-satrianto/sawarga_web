@@ -61,6 +61,7 @@ Route::middleware('auth')->group(function () {
         Route::get('laporan-masyarakat', [LaporanController::class, 'index'])->name('laporan.index');
         Route::get('laporan-masyarakat/{laporan}', [LaporanController::class, 'show'])->whereNumber('laporan')->name('laporan.show');
         Route::post('laporan-masyarakat/{laporan}/tindak', [LaporanController::class, 'tindak'])->whereNumber('laporan')->name('laporan.tindak');
+        Route::post('laporan-masyarakat/{laporan}/prioritas-ai', [LaporanController::class, 'prioritasAi'])->whereNumber('laporan')->name('laporan.prioritas-ai');
         Route::get('prioritas-laporan', [LaporanController::class, 'prioritas'])->name('laporan.prioritas');
 
         // Kas Warga. Tab: rekap, input-iuran, pelaporan-iuran, pengeluaran, data-rumah, petunjuk.

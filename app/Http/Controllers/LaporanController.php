@@ -45,7 +45,7 @@ class LaporanController extends Controller
         [$foto, $mime] = $this->simpanFoto($request);
 
         try {
-            DB::transaction(function () use ($user, $judul, $lokasi, $deskripsi, $foto, $mime) {
+            $laporan = DB::transaction(function () use ($user, $judul, $lokasi, $deskripsi, $foto, $mime) {
                 $l = Laporan::create([
                     'user_id' => $user->id,
                     'judul' => $judul,
@@ -55,12 +55,20 @@ class LaporanController extends Controller
                     'foto_mime' => $mime,
                 ]);
                 $l->update(['no_laporan' => sprintf('LAP-%s-%03d', $l->created_at->format('Y'), $l->id)]);
+
+                return $l;
             });
         } catch (Throwable $e) {
             if ($foto) {
                 Storage::disk('local')->delete(self::FOTO_DIR . '/' . $foto);
             }
             throw $e;
+        }
+
+        // AI menilai urgensi & dampak setelah respons dikirim (warga tidak menunggu). Jika AI mati/gagal, tetap 3/3.
+        if (Laporan::aiAktif()) {
+            $id = $laporan->id;
+            app()->terminating(fn () => Laporan::find($id)?->nilaiDenganAi());
         }
 
         return redirect()->route('laporan.saya')->with('ok', 'Laporan terkirim.');
@@ -108,7 +116,11 @@ class LaporanController extends Controller
         $l = Laporan::with(['user', 'penangan'])->find($laporan);
         if (! $l) $this->fail('Laporan tidak ditemukan.', 404);
 
-        return view('rt.laporan-detail', ['l' => $l, 'dariPrioritas' => $request->query('dari') === 'prioritas']);
+        return view('rt.laporan-detail', [
+            'l' => $l,
+            'dariPrioritas' => $request->query('dari') === 'prioritas',
+            'aiAktif' => Laporan::aiAktif(),
+        ]);
     }
 
     // POST /laporan-masyarakat/{id}/tindak {status, urgensi, dampak, catatan}
@@ -129,6 +141,11 @@ class LaporanController extends Controller
             $this->fail('Nilai urgensi dan dampak harus 1 sampai 5.');
         }
 
+        // Urgensi/dampak diubah RT = penilaian manual (tidak ditimpa AI lagi).
+        if ($urgensi !== (int) $l->urgensi || $dampak !== (int) $l->dampak) {
+            $l->sumber_prioritas = 'manual';
+            $l->alasan_prioritas = 'Dinilai oleh ' . $request->user()->nama . '.';
+        }
         $l->fill([
             'status' => $status,
             'urgensi' => $urgensi,
@@ -144,6 +161,20 @@ class LaporanController extends Controller
 
         return redirect()->route('laporan.show', ['laporan' => $l->id, 'dari' => $request->input('dari')])
             ->with('ok', 'Perubahan disimpan.');
+    }
+
+    // POST /laporan-masyarakat/{id}/prioritas-ai - minta AI menilai ulang (menimpa penilaian manual).
+    public function prioritasAi(Request $request, int $laporan): RedirectResponse
+    {
+        $l = Laporan::find($laporan);
+        if (! $l) $this->fail('Laporan tidak ditemukan.', 404);
+        if (! Laporan::aiAktif()) $this->fail('Fitur AI belum aktif. Isi GEMINI_API_KEY di file .env.');
+        if (! $l->nilaiDenganAi(true)) {
+            $this->fail('AI belum bisa memberi rekomendasi saat ini. Coba lagi nanti atau nilai sendiri.');
+        }
+
+        return redirect()->route('laporan.show', ['laporan' => $l->id, 'dari' => $request->input('dari')])
+            ->with('ok', 'Prioritas diperbarui oleh AI.');
     }
 
     // ================= Berkas =================
